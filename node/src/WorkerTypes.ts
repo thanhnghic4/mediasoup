@@ -177,6 +177,27 @@ export type WorkerDump = {
 	};
 };
 
+export type WorkerInfo = {
+	/**
+	 * CPU endianness ('little-endian' or 'big-endian').
+	 */
+	endianness: string;
+
+	/**
+	 * CPU architecture ('32 bits' or '64 bits').
+	 */
+	architecture: string;
+
+	/**
+	 * Libraries used by the mediasoup-worker process.
+	 */
+	dependencies: {
+		name: string;
+		version: string;
+		meta: { key: string; value: string }[];
+	}[];
+};
+
 export type WorkerEvents = {
 	died: [Error];
 	subprocessclose: [];
@@ -200,6 +221,11 @@ export interface Worker<
 	 * Worker process identifier (PID).
 	 */
 	get pid(): number;
+
+	/**
+	 * Information about the CPU and the libraries used by the Worker.
+	 */
+	get info(): WorkerInfo;
 
 	/**
 	 * Whether the Worker is closed.

@@ -1,3 +1,4 @@
+include "worker.fbs";
 include "transport.fbs";
 include "webRtcTransport.fbs";
 include "plainTransport.fbs";
@@ -58,6 +59,7 @@ union Body {
     DataProducer_SendNotification: FBS.DataProducer.SendNotification,
 
     // Notifications from worker.
+    Worker_RunningNotification: FBS.Worker.RunningNotification,
     Transport_TraceNotification: FBS.Transport.TraceNotification,
     WebRtcTransport_IceSelectedTupleChangeNotification: FBS.WebRtcTransport.IceSelectedTupleChangeNotification,
     WebRtcTransport_IceStateChangeNotification: FBS.WebRtcTransport.IceStateChangeNotification,

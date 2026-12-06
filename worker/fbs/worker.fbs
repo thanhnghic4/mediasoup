@@ -1,3 +1,4 @@
+include "common.fbs";
 include "transport.fbs";
 
 namespace FBS.Worker;
@@ -53,4 +54,18 @@ table CreateRouterRequest {
 
 table CloseRouterRequest {
     router_id: string (required);
+}
+
+// Notifications from Worker.
+
+table DependencyInfo {
+    name: string (required);
+    version: string (required);
+    meta: [FBS.Common.StringString] (required);
+}
+
+table RunningNotification {
+    endianness: string (required);
+    architecture: string (required);
+    dependencies: [DependencyInfo] (required);
 }

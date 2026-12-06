@@ -7,6 +7,8 @@
 #include "MediaSoupErrors.hpp"
 #include "Settings.hpp"
 #include <FBS/response.h>
+#include <openssl/crypto.h>
+#include <srtp.h>
 #include <uv.h>
 #include <csignal> // SIGINT, SIGTERM
 #include <vector>
@@ -32,9 +34,50 @@ Worker::Worker(Channel::ChannelSocket* channel, SharedInterface* shared)
 	}
 #endif
 
-	// Tell the Node process that we are running.
-	this->shared->GetChannelNotifier()->Emit(
-	  std::to_string(Logger::Pid), FBS::Notification::Event::WORKER_RUNNING);
+	// Tell the Node process that we are running, along with information about
+	// the CPU and the libraries in use.
+	{
+		auto& builder = this->shared->GetChannelNotifier()->GetBufferBuilder();
+
+#ifdef MS_LITTLE_ENDIAN
+		const char* const endianness = "little-endian";
+#elif defined(MS_BIG_ENDIAN)
+		const char* const endianness = "big-endian";
+#else
+		const char* const endianness = "unknown";
+#endif
+
+#if defined(INTPTR_MAX) && defined(INT32_MAX) && (INTPTR_MAX == INT32_MAX)
+		const char* const architecture = "32 bits";
+#elif defined(INTPTR_MAX) && defined(INT64_MAX) && (INTPTR_MAX == INT64_MAX)
+		const char* const architecture = "64 bits";
+#else
+		const char* const architecture = "unknown";
+#endif
+
+		const std::vector<flatbuffers::Offset<FBS::Common::StringString>> openSslMeta{
+			FBS::Common::CreateStringStringDirect(builder, "cpuInfo", OpenSSL_version(OPENSSL_CPU_INFO))
+		};
+		const std::vector<flatbuffers::Offset<FBS::Common::StringString>> noMeta;
+
+		const std::vector<flatbuffers::Offset<FBS::Worker::DependencyInfo>> dependencies{
+			FBS::Worker::CreateDependencyInfoDirect(
+			  builder, "openssl", OpenSSL_version(OPENSSL_VERSION), std::addressof(openSslMeta)),
+			FBS::Worker::CreateDependencyInfoDirect(
+			  builder, "libsrtp", srtp_get_version_string(), std::addressof(noMeta)),
+			FBS::Worker::CreateDependencyInfoDirect(
+			  builder, "libuv", uv_version_string(), std::addressof(noMeta))
+		};
+
+		const auto notification = FBS::Worker::CreateRunningNotificationDirect(
+		  builder, endianness, architecture, std::addressof(dependencies));
+
+		this->shared->GetChannelNotifier()->Emit(
+		  std::to_string(Logger::Pid),
+		  FBS::Notification::Event::WORKER_RUNNING,
+		  FBS::Notification::Body::Worker_RunningNotification,
+		  notification);
+	}
 
 	MS_DEBUG_DEV("starting libuv loop");
 	DepLibUV::RunLoop();

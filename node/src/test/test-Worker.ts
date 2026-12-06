@@ -48,6 +48,17 @@ test('mediasoup.createWorker() succeeds', async () => {
 	expect(worker1.closed).toBe(false);
 	expect(worker1.subprocessClosed).toBe(false);
 	expect(worker1.died).toBe(false);
+	expect(['little-endian', 'big-endian']).toContain(worker1.info.endianness);
+	expect(['32 bits', '64 bits']).toContain(worker1.info.architecture);
+	expect(worker1.info.dependencies).toEqual([
+		{
+			name: 'openssl',
+			version: expect.any(String),
+			meta: [{ key: 'cpuInfo', value: expect.any(String) }],
+		},
+		{ name: 'libsrtp', version: expect.any(String), meta: [] },
+		{ name: 'libuv', version: expect.any(String), meta: [] },
+	]);
 
 	worker1.close();
 

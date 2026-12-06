@@ -14,6 +14,7 @@ import type {
 	WorkerUpdateableSettings,
 	WorkerResourceUsage,
 	WorkerDump,
+	WorkerInfo,
 	WorkerEvents,
 	WorkerObserver,
 	WorkerObserverEvents,
@@ -49,6 +50,9 @@ export class WorkerImpl<WorkerAppData extends AppData = AppData>
 
 	// Worker process PID.
 	readonly #pid: number;
+
+	// Worker info, received in the 'running' notification.
+	#info?: WorkerInfo;
 
 	// Channel instance.
 	readonly #channel: Channel;
@@ -174,15 +178,24 @@ export class WorkerImpl<WorkerAppData extends AppData = AppData>
 		let spawnDone = false;
 
 		// Listen for 'running' notification.
-		this.#channel.once(String(this.#pid), (event: Event) => {
-			if (!spawnDone && event === Event.WORKER_RUNNING) {
-				spawnDone = true;
+		this.#channel.once(
+			String(this.#pid),
+			(event: Event, data?: FbsNotification.Notification) => {
+				if (!spawnDone && event === Event.WORKER_RUNNING) {
+					spawnDone = true;
 
-				logger.debug(`worker process running [pid:${this.#pid}]`);
+					const notification = new FbsWorker.RunningNotification();
 
-				this.emit('@success');
+					data!.body(notification);
+
+					this.#info = parseWorkerRunningNotification(notification);
+
+					logger.debug(`worker process running [pid:${this.#pid}]`);
+
+					this.emit('@success');
+				}
 			}
-		});
+		);
 
 		this.#child.on('exit', (code, signal) => {
 			// If closed by ourselves, do nothing.
@@ -293,6 +306,10 @@ export class WorkerImpl<WorkerAppData extends AppData = AppData>
 
 	get pid(): number {
 		return this.#pid;
+	}
+
+	get info(): WorkerInfo {
+		return this.#info!;
 	}
 
 	get closed(): boolean {
@@ -620,6 +637,26 @@ function parseWorkerDumpResponse(binary: FbsWorker.DumpResponse): WorkerDump {
 	};
 
 	return dump;
+}
+
+function parseWorkerRunningNotification(
+	binary: FbsWorker.RunningNotification
+): WorkerInfo {
+	const info: WorkerInfo = {
+		endianness: binary.endianness()!,
+		architecture: binary.architecture()!,
+		dependencies: fbsUtils.parseVector(
+			binary,
+			'dependencies',
+			(dependency: FbsWorker.DependencyInfo) => ({
+				name: dependency.name()!,
+				version: dependency.version()!,
+				meta: fbsUtils.parseStringStringVector(dependency, 'meta'),
+			})
+		),
+	};
+
+	return info;
 }
 
 function getDefaultWorkerBin(): string {

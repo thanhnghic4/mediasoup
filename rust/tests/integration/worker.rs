@@ -29,6 +29,19 @@ fn create_worker_succeeds() {
             .await
             .expect("Failed to create worker with default settings");
 
+        let info = worker.info();
+
+        assert!(["little-endian", "big-endian"].contains(&info.endianness.as_str()));
+        assert!(["32 bits", "64 bits"].contains(&info.architecture.as_str()));
+        assert_eq!(
+            info.dependencies
+                .iter()
+                .map(|dependency| dependency.name.as_str())
+                .collect::<Vec<_>>(),
+            ["openssl", "libsrtp", "libuv"],
+        );
+        assert!(info.dependencies[0].meta.contains_key("cpuInfo"));
+
         drop(worker);
 
         #[derive(Debug, PartialEq)]

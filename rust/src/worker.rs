@@ -5,6 +5,7 @@ mod channel;
 mod common;
 mod utils;
 
+use crate::fbs::FromFbs;
 use crate::messages::{
     WorkerCloseNotification, WorkerCreateRouterRequest, WorkerCreateWebRtcServerRequest,
     WorkerDumpRequest, WorkerUpdateSettingsRequest,
@@ -26,11 +27,12 @@ use mediasoup_sys::fbs;
 use mediasoup_types::data_structures::AppData;
 use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
 use std::error::Error;
 use std::ops::RangeInclusive;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 use std::{fmt, io};
 use thiserror::Error;
 use utils::WorkerRunResult;
@@ -278,6 +280,58 @@ pub struct WorkerDump {
     pub channel_message_handlers: ChannelMessageHandlers,
 }
 
+/// Information about the CPU and the libraries used by the worker.
+#[derive(Debug, Clone, Eq, PartialEq)]
+#[non_exhaustive]
+pub struct WorkerInfo {
+    /// CPU endianness (`little-endian` or `big-endian`).
+    pub endianness: String,
+    /// CPU architecture (`32 bits` or `64 bits`).
+    pub architecture: String,
+    /// Libraries used by the worker.
+    pub dependencies: Vec<WorkerDependencyInfo>,
+}
+
+impl FromFbs for WorkerInfo {
+    type FbsType = fbs::worker::RunningNotification;
+
+    fn from_fbs(running_notification: &Self::FbsType) -> Self {
+        Self {
+            endianness: running_notification.endianness.clone(),
+            architecture: running_notification.architecture.clone(),
+            dependencies: Vec::from_fbs(&running_notification.dependencies),
+        }
+    }
+}
+
+/// Library used by the worker.
+#[derive(Debug, Clone, Eq, PartialEq)]
+#[non_exhaustive]
+pub struct WorkerDependencyInfo {
+    /// Library name.
+    pub name: String,
+    /// Library version.
+    pub version: String,
+    /// Other information about the library.
+    pub meta: HashMap<String, String>,
+}
+
+impl FromFbs for WorkerDependencyInfo {
+    type FbsType = fbs::worker::DependencyInfo;
+
+    fn from_fbs(dependency_info: &Self::FbsType) -> Self {
+        Self {
+            name: dependency_info.name.clone(),
+            version: dependency_info.version.clone(),
+            meta: dependency_info
+                .meta
+                .iter()
+                .map(|key_value| (key_value.key.clone(), key_value.value.clone()))
+                .collect(),
+        }
+    }
+}
+
 /// Error that caused [`Worker::create_webrtc_server`] to fail.
 #[derive(Debug, Error)]
 pub enum CreateWebRtcServerError {
@@ -309,6 +363,7 @@ struct Handlers {
 
 struct Inner {
     id: WorkerId,
+    info: OnceLock<WorkerInfo>,
     channel: Channel,
     executor: Arc<Executor<'static>>,
     handlers: Handlers,
@@ -403,6 +458,7 @@ impl Inner {
 
         let mut inner = Self {
             id,
+            info: OnceLock::new(),
             channel,
             executor,
             handlers,
@@ -438,7 +494,7 @@ impl Inner {
                 .detach();
         }
 
-        inner
+        let info = inner
             .wait_for_worker_ready(buffer_worker_messages_guard)
             .or(async {
                 let status = early_status_receiver
@@ -452,13 +508,15 @@ impl Inner {
             })
             .await?;
 
+        let _ = inner.info.set(info);
+
         Ok(inner)
     }
 
     async fn wait_for_worker_ready(
         &self,
         buffer_worker_messages_guard: BufferMessagesGuard,
-    ) -> io::Result<()> {
+    ) -> io::Result<WorkerInfo> {
         let (sender, receiver) = async_oneshot::oneshot();
         let id = self.id;
         let sender = Mutex::new(Some(sender));
@@ -468,7 +526,19 @@ impl Inner {
                 let result = match notification.event().unwrap() {
                     fbs::notification::Event::WorkerRunning => {
                         debug!("worker thread running [id:{}]", id);
-                        Ok(())
+
+                        match notification.body() {
+                            Ok(Some(fbs::notification::BodyRef::WorkerRunningNotification(
+                                body,
+                            ))) => fbs::worker::RunningNotification::try_from(body)
+                                .map(|running_notification| {
+                                    WorkerInfo::from_fbs(&running_notification)
+                                })
+                                .map_err(io::Error::other),
+                            _ => Err(io::Error::other(format!(
+                                "wrong running notification from worker [id:{id}]"
+                            ))),
+                        }
                     }
                     _ => Err(io::Error::other(format!(
                         "unexpected first notification from worker [id:{id}]"
@@ -571,6 +641,15 @@ impl Worker {
     #[must_use]
     pub fn id(&self) -> WorkerId {
         self.inner.id
+    }
+
+    /// Information about the CPU and the libraries used by the worker.
+    #[must_use]
+    pub fn info(&self) -> &WorkerInfo {
+        self.inner
+            .info
+            .get()
+            .expect("Worker info is set before the worker is created")
     }
 
     /// Worker manager to which worker belongs.
